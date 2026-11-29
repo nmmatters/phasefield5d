@@ -20,7 +20,7 @@ Starting from a homogeneous alloy with small random composition fluctuations, th
 
 - **CALPHAD thermodynamics** — chemical potentials μ(X, T) and mobilities M(X, T) are interpolated from pre-computed ThermoCalc tables
 - **Cubic anisotropic elasticity** — Khachaturyan elastic driving force, computed in Fourier space with a rank-1 fast path (one FFT pair regardless of the number of components)
-- **Adaptive time stepping** — step size controlled by the composition change rate relative to the characteristic time of linear decomposition (CTLD)
+- **Adaptive time stepping** — fixed Δt (CTLD / `steps_per_ctld`) during the early linear stage, then step size controlled by the composition change rate relative to the characteristic time of linear decomposition (CTLD); always capped by a forward-Euler stability (CFL) bound built from the discrete Laplacian spectrum, the chemical + elastic Hessian, and the live mobility field
 - **1D, 2D, and 3D** periodic simulation domains
 
 Output: time series of composition fields (`.npz`), figures, scalar trace CSV, and optionally VTK/VTI files for ParaView.
@@ -61,6 +61,8 @@ data/
     ├── FeMnNiCoCu_fcc_873K.txt        ← tab-separated, one row per composition point
     └── tchea4_elemental_gibbs_free_energy.csv
 ```
+
+The table for `--temperature 873K` is the **one** file whose name contains the tag `873K` as a standalone token (case-insensitive, e.g. `..._873k_n100.dat`; `1873K` does not match). Several matches are an error.
 
 See [`data/FeMnNiCoCu_fcc/DATA_FORMAT.md`](data/FeMnNiCoCu_fcc/DATA_FORMAT.md) for the full column specification and how to export compatible tables from ThermoCalc.
 
@@ -140,6 +142,9 @@ simulate-spinodal --temperature 873K --initial_composition 0.1,0.2,0.3,0.2 ...
 | `--fft_workers` | `1` | scipy.fft threads for elastic kernel (`-1` = all cores) |
 | `--atomic_radius_tag` | `senkov` | Atomic radius convention: `senkov`, `kittel`, `riedlich`, `miracle` |
 | `--fluctuation` | `1e-5` | Amplitude of initial random composition fluctuations |
+| `--seed` | *(random)* | Seed for the initial fluctuations. If omitted, one is drawn and written to `metadata.json`, so every run can be reproduced |
+| `--load_path` | *(empty)* | Start from a saved state instead of random noise: a `.npz` file or a run directory (uses its `data/step_000000000_initial.npz`). Grid size must match |
+| `--output_dir` | `./results` | Root directory for run output (`run/launch.py` passes `<repo>/results`) |
 
 ---
 
@@ -163,7 +168,7 @@ python examples/simulate.py \
 
 The CALPHAD column names (`x(Cr)`, `Gm.x(Ni)`, `Mob(Fe)`, …) are derived automatically from `--elements`, so no code changes are needed for the data loader.
 
-For the elastic constants, replace `load_elastic_constants()` in `examples/simulate.py` with a Voigt mixing estimate:
+For the elastic constants, replace `load_elastic_constants()` in `phasefield5d/simulate.py` with a Voigt mixing estimate:
 
 ```python
 from phasefield5d.materials import voigt_elastic_constants
@@ -218,11 +223,12 @@ phasefield5d/
 │   ├── utils/                  # Shared helpers (figures, diagnostics, transforms)
 │   ├── analysis/               # Post-simulation analysis tools
 │   │   └── correlation.py      # Spatial correlation analysis (autocorr, cross-corr, spectral)
+│   ├── simulate.py             # Simulation driver (main loop)
 │   └── cli.py                  # `simulate-spinodal` entry point
 ├── notebooks/
 │   └── correlation_analysis.ipynb  # Interactive visualisation of correlation results
 ├── examples/
-│   └── simulate.py             # Full simulation script (edit and run directly)
+│   └── simulate.py             # Thin wrapper around phasefield5d.simulate.main
 ├── run/
 │   └── launch.py               # Parameter sweep launcher (subprocess-based)
 ├── data/FeMnNiCoCu_fcc/        # NOT in repo — see data/FeMnNiCoCu_fcc/DATA_FORMAT.md
@@ -237,7 +243,7 @@ phasefield5d/
 
 ## Output
 
-Each run creates a timestamped directory tree under `results/`:
+Each run creates a timestamped directory tree under `results/` in the current working directory (or under `--output_dir`):
 
 ```
 results/
@@ -259,7 +265,7 @@ results/
 
 | Column(s) | Description |
 |---|---|
-| `timestep`, `time`, `dt`, `t_cfl` | Step index, physical time (s), time increment (s), CFL bound (s) |
+| `timestep`, `time`, `dt`, `t_cfl` | Step index, physical time (s), time increment (s), CFL bound (s; recomputed from the live mobility field every 100 steps) |
 | `cfl_ratio` | `dt / t_cfl` — CFL safety margin (< 1 = stable) |
 | `net[4]` | Spatial sum of unscaled dX/dt per component; ≈ 0 for periodic CH (no source) |
 | `composition_change_max`, `_s{0..3}` | Max \|dX/dt\| over space (all components; then per component) |

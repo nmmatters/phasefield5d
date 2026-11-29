@@ -6,7 +6,10 @@ from phasefield5d.elasticity.energies import (
     calculate_lattice_strain_coefficients,
     calculate_molar_volume,
 )
-from phasefield5d.elasticity.anisotropy import calculate_khachaturyan_elastic_anisotropy, _phi_average
+from phasefield5d.elasticity.anisotropy import (
+    calculate_khachaturyan_elastic_anisotropy, _phi_average, phi_cubic,
+)
+from phasefield5d.solver.operators import add_outer
 
 
 # ---------------------------------------------------------------------------
@@ -87,19 +90,8 @@ def build_khachaturyan_kernel(k_grid, k_norm, c11, c12, c44):
         n2 = np.where(nonzero, k_grid[1] / k_norm, 0.0)
         n3 = np.where(nonzero, k_grid[2] / k_norm, 0.0)
 
-    a  = c11 - c12 - 2.0 * c44           # anisotropy constant
-    b  = c11 + c12 + 2.0 * c44
-
-    nf1 = n1**2 * n2**2 + n2**2 * n3**2 + n3**2 * n1**2   # Σ_{cyc} n_i² n_j²
-    nf2 = n1**2 * n2**2 * n3**2                             # n1² n2² n3²
-
-    # Exact φ(n) and its numerical orientational average (not the series approx.)
-    phi = np.where(
-        nonzero,
-        c11 * (1.0 + 2.0 * a / c44 * nf1 + 3.0 * (a / c44)**2 * nf2)
-        / (c11 + a * (c11 + c12) / c44 * nf1 + (a / c44)**2 * b * nf2),
-        1.0,
-    )
+    # Exact φ(n) and its orientational average (see elasticity.anisotropy.phi_cubic)
+    phi = np.where(nonzero, phi_cubic(n1, n2, n3, c11, c12, c44), 1.0)
     phi_avg = _phi_average(c11, c12, c44)
 
     B_n = np.where(nonzero, -(c11 + 2.0 * c12)**2 / c11 * (phi - phi_avg), 0.0)
@@ -195,7 +187,6 @@ def make_elastic_updater(cfg, linear_elastic_coupling_matrix, elastic_kernel_r,
         # Λ = outer(v, v)  →  v = eigvec * sqrt(eigenvalue)
         l_vec = (eigvecs[:, -1] * np.sqrt(largest)).astype(field_dtype)
         _S = n_comp  # captured for reshape inside closure
-        mu_elastic = np.empty(field_shape, dtype=field_dtype)
 
         if _PYFFTW_AVAILABLE:
             # ---------------------------------------------------------------
@@ -235,15 +226,13 @@ def make_elastic_updater(cfg, linear_elastic_coupling_matrix, elastic_kernel_r,
                 _plan_fwd()                      # _fftw_real → _fftw_k (no alloc)
                 _fftw_k *= elastic_kernel_r      # in-place multiply by B̂(k)
                 _plan_bwd()                      # _fftw_k → _fftw_bwd  (no alloc)
-                np.multiply(_fftw_bwd[..., None], l_vec, out=mu_elastic)
-                chemical_potentials[...] += mu_elastic
+                add_outer(chemical_potentials, _fftw_bwd, l_vec)   # μ += s_r ⊗ l (parallel)
 
         else:
             # ---------------------------------------------------------------
             # scipy fallback — allocates ~98 MB/step via rfftn + irfftn output
             # ---------------------------------------------------------------
             work_scalar_real = np.empty(spatial_shape, dtype=field_dtype)
-            work_scalar_k    = np.empty(k_shape, dtype=np.complex128)
 
             def elastic_update(chemical_potentials, composition_field):
                 # Scalar contraction  s(x) = v · (X(x) - X₀)
@@ -252,14 +241,11 @@ def make_elastic_updater(cfg, linear_elastic_coupling_matrix, elastic_kernel_r,
                     reference_composition, l_vec,
                     work_scalar_real.reshape(-1),
                 )
-                # Forward FFT — _rfftn allocates ~33 MB output, copied into work_scalar_k
-                work_scalar_k[...] = _rfftn(work_scalar_real, axes=axes, workers=fft_workers)
-                work_scalar_k[...] *= elastic_kernel_r
-                # Backward FFT — _irfftn allocates ~65 MB complex output; .real is a view
-                scalar_r = _irfftn(work_scalar_k, s=spatial_shape, axes=axes,
-                                   workers=fft_workers).real
-                np.multiply(scalar_r[..., None], l_vec, out=mu_elastic)
-                chemical_potentials[...] += mu_elastic
+                # Forward FFT (scipy allocates the output), multiply by B̂(k) in place
+                scalar_k = _rfftn(work_scalar_real, axes=axes, workers=fft_workers)
+                scalar_k *= elastic_kernel_r
+                scalar_r = _irfftn(scalar_k, s=spatial_shape, axes=axes, workers=fft_workers)
+                add_outer(chemical_potentials, scalar_r, l_vec)    # μ += s_r ⊗ l (parallel)
 
     else:
         # General path (non-rank-1 coupling matrix)

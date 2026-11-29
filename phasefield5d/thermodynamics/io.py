@@ -1,5 +1,6 @@
 """CALPHAD data I/O — element-agnostic loaders for ThermoCalc tab-separated outputs."""
 import os
+import re
 import numpy as np
 import pandas as pd
 
@@ -33,20 +34,41 @@ def _calphad_columns(elements):
     return x_cols + gx_cols + mob_cols, rename
 
 
-def _load_calphad_file(T, path, required_columns):
-    t_lower = str(T).lower()
-    matching = [f for f in os.listdir(path) if t_lower in f.lower()]
+def find_calphad_file(T, path):
+    """Return the single file in ``path`` whose name contains the temperature tag.
+
+    The tag must stand alone: "873k" matches ``..._873K_...`` or ``..._873k.dat``
+    but not ``..._1873K...`` or ``..._873k5...``.  Raises if zero or several
+    files match.
+    """
+    tag = re.escape(str(T).strip().lower())
+    pattern = re.compile(rf"(?<![0-9a-z.]){tag}(?![0-9a-z])", re.IGNORECASE)
+    files = sorted(os.listdir(path))
+    matching = [f for f in files if pattern.search(f)]
     if not matching:
         raise FileNotFoundError(
-            f"No file containing '{T}' (case-insensitive) found in {path}\n"
-            f"Files present: {os.listdir(path)}"
+            f"No file with temperature tag '{T}' (case-insensitive) found in {path}\n"
+            f"Files present: {files}"
         )
-    full_path = os.path.join(path, matching[0])
-    print(f"Reading CALPHAD file: {matching[0]}")
-    df = pd.read_table(full_path, sep="\t", lineterminator="\n", index_col=False)
-    missing = [c for c in required_columns if c not in df.columns]
+    if len(matching) > 1:
+        raise ValueError(
+            f"Several files match temperature tag '{T}' in {path}: {matching}. "
+            "Keep only one table per temperature in the data directory."
+        )
+    return os.path.join(path, matching[0])
+
+
+def _load_calphad_file(T, path, required_columns):
+    full_path = find_calphad_file(T, path)
+    name = os.path.basename(full_path)
+    print(f"Reading CALPHAD file: {name}")
+    header = pd.read_table(full_path, sep="\t", lineterminator="\n", index_col=False, nrows=0)
+    missing = [c for c in required_columns if c not in header.columns]
     if missing:
-        raise ValueError(f"Missing columns in {matching[0]}: {missing}")
+        raise ValueError(f"Missing columns in {name}: {missing}")
+    # Parse only the needed columns (the tables are ~750 MB)
+    df = pd.read_table(full_path, sep="\t", lineterminator="\n", index_col=False,
+                       usecols=required_columns)
     return df[required_columns]
 
 

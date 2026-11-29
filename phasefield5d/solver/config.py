@@ -61,9 +61,11 @@ class SimulationConfig:
     late_burst_duration_ctld: int
     late_burst_frames: int
     late_tail_frames: int
-    # modifier
-    same_initial_configurations: bool
-    load_path: str
+    # initial state
+    seed: int                    # RNG seed for the initial fluctuations (always set)
+    load_path: str               # .npz state or run dir to start from ("" = random)
+    # output
+    output_dir: str              # results root ("" = ./results)
     # log
     log_name: str
     # threads
@@ -128,9 +130,20 @@ def build_parser(ncomp: int = 4) -> argparse.ArgumentParser:  # ncomp is always 
     save.add_argument("--late_burst_frames", type=int, default=700)
     save.add_argument("--late_tail_frames", type=int, default=300)
 
-    mod = p.add_argument_group("modifier")
-    add_bool_flag(mod, "same_initial_configurations", default=False)
-    mod.add_argument("--load_path", default="")
+    init = p.add_argument_group("initial state")
+    init.add_argument("--seed", type=int, default=None,
+                      help="Seed for the initial random fluctuations. If omitted, a "
+                           "random seed is drawn and recorded in metadata.json so the "
+                           "run can be reproduced.")
+    init.add_argument("--load_path", default="",
+                      help="Start from a saved state instead of random fluctuations: "
+                           "a .npz file or a run directory (uses its "
+                           "data/step_000000000_initial.npz).")
+
+    out = p.add_argument_group("output")
+    out.add_argument("--output_dir", default="",
+                     help="Root directory for results (default: ./results in the "
+                          "current working directory).")
 
     log = p.add_argument_group("log name")
     log.add_argument("--log_name", type=str, default=None)
@@ -176,8 +189,10 @@ def parse_args_to_config(argv: List[str] | None = None) -> SimulationConfig:
         late_burst_duration_ctld=int(args.late_burst_duration_ctld),
         late_burst_frames=int(args.late_burst_frames),
         late_tail_frames=int(args.late_tail_frames),
-        same_initial_configurations=bool(args.same_initial_configurations),
+        seed=(int(args.seed) if args.seed is not None
+              else int(np.random.SeedSequence().generate_state(1)[0])),
         load_path=str(args.load_path),
+        output_dir=str(args.output_dir),
         log_name=args.log_name or "",
         threads=int(args.threads),
         fft_workers=int(args.fft_workers),

@@ -22,38 +22,54 @@ def calculate_cahns_elastic_anisotropy(n, c11, c12, c44):
 # Khachaturyan formalism  (B(n) relative to isotropic average)
 # ---------------------------------------------------------------------------
 
+def phi_cubic(n1, n2, n3, c11, c12, c44):
+    """φ(n) = c11 · n·Ω(n)·n for a cubic crystal (vectorised over unit vectors).
+
+    Ω(n) is the inverse of the Christoffel matrix
+        Ω⁻¹_ik = c44 δ_ik + (c12 + c44) n_i n_k + ξ δ_ik n_i²,   ξ = c11 − c12 − 2c44.
+    Writing Ω⁻¹ = D + (c12+c44) n nᵀ with D diagonal and applying Sherman–Morrison
+    gives the closed form
+
+        n·Ω·n = (1 + 2(ξ/c44) f1 + 3(ξ/c44)² f2)
+                / (c11 + ξ(c11+c12)/c44 · f1 + (ξ/c44)² (c11 + 2c12 + c44) · f2)
+
+    with f1 = Σ_{i<j} n_i² n_j² and f2 = n1² n2² n3².  Exact for all directions:
+    φ[100] = 1,  φ[110] = 2c11/(c11+c12+2c44),  φ[111] = 3c11/(c11+2c12+4c44).
+
+    (Before 2026-11-29 the f2 coefficient was c11 + c12 + 2c44, which is exact
+    only where f2 = 0, i.e. in the {100} planes.)
+    """
+    xi = c11 - c12 - 2.0 * c44
+    r = xi / c44
+    f1 = n1**2 * n2**2 + n2**2 * n3**2 + n3**2 * n1**2
+    f2 = n1**2 * n2**2 * n3**2
+    return c11 * (1.0 + 2.0 * r * f1 + 3.0 * r**2 * f2) / (
+        c11 + r * (c11 + c12) * f1 + r**2 * (c11 + 2.0 * c12 + c44) * f2
+    )
+
+
 def _phi(n, c11, c12, c44):
     n1, n2, n3 = n / np.linalg.norm(n)
-    a = c11 - c12 - 2 * c44
-    b = c11 + c12 + 2 * c44
-    nf1 = n1**2 * n2**2 + n2**2 * n3**2 + n3**2 * n1**2
-    nf2 = n1**2 * n2**2 * n3**2
-    return c11 * (1 + 2 * a / c44 * nf1 + 3 * (a / c44)**2 * nf2) / (
-        c11 + a * (c11 + c12) / c44 * nf1 + (a / c44)**2 * b * nf2
-    )
+    return phi_cubic(n1, n2, n3, c11, c12, c44)
 
 
-def _phi_average(c11, c12, c44, n_pts: int = 50_000) -> float:
-    """Exact orientational average ⟨φ⟩ via numerical integration over the sphere.
+def _phi_average(c11, c12, c44, n_theta: int = 256, n_az: int = 512) -> float:
+    """Orientational average ⟨φ⟩ over the unit sphere.
 
-    φ is a rational function of the direction cosines, so its spherical average
-    cannot be obtained by substituting the scalar moments ⟨nf1⟩ and ⟨nf2⟩ into
-    the series formula — the series 1 + 4a/(5b) + 54a²/(105bc) is only an
-    approximation valid for small anisotropy and gives ~2.7 % error for
-    FeMnNiCoCu (A ≈ 4.2). The numerical average is used instead.
+    φ is a rational function of the direction cosines, so ⟨φ⟩ has no simple
+    closed form (the old series 1 + 4a/(5b) + … is only valid for weak
+    anisotropy).  It is integrated with a deterministic product rule:
+    Gauss–Legendre in cos θ × uniform trapezoid in azimuth, which converges
+    spectrally for this smooth periodic integrand (≈1e-12 at the defaults).
     """
-    rng = np.random.default_rng(0)
-    n = rng.standard_normal((n_pts, 3))
-    n /= np.linalg.norm(n, axis=1, keepdims=True)
-    n1, n2, n3 = n[:, 0], n[:, 1], n[:, 2]
-    a  = c11 - c12 - 2 * c44
-    b  = c11 + c12 + 2 * c44
-    nf1 = n1**2 * n2**2 + n2**2 * n3**2 + n3**2 * n1**2
-    nf2 = n1**2 * n2**2 * n3**2
-    phi = c11 * (1 + 2 * a / c44 * nf1 + 3 * (a / c44)**2 * nf2) / (
-        c11 + a * (c11 + c12) / c44 * nf1 + (a / c44)**2 * b * nf2
-    )
-    return float(phi.mean())
+    x, w = np.polynomial.legendre.leggauss(n_theta)          # x = cos θ, Σw = 2
+    az = np.linspace(0.0, 2.0 * np.pi, n_az, endpoint=False)
+    s = np.sqrt(1.0 - x**2)[:, None]
+    n1 = s * np.cos(az)[None, :]
+    n2 = s * np.sin(az)[None, :]
+    n3 = np.broadcast_to(x[:, None], n1.shape)
+    phi = phi_cubic(n1, n2, n3, c11, c12, c44)
+    return float((w[:, None] * phi).sum() / (2.0 * n_az))
 
 
 def calculate_khachaturyan_elastic_anisotropy(n, c11, c12, c44):

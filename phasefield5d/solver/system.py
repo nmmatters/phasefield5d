@@ -53,10 +53,18 @@ def out_of_bounds(composition, tol_soft=1e-5, tol_hard=1e-3):
     return False
 
 
-def apply_fluctuations(reference_composition: np.ndarray, size: tuple, fluctuation: float) -> np.ndarray:
+def apply_fluctuations(reference_composition: np.ndarray, size: tuple, fluctuation: float,
+                       rng: np.random.Generator | None = None) -> np.ndarray:
+    """Uniform noise of amplitude ``fluctuation`` that sums to zero over all N
+    species (so the dependent component is perturbed consistently).
+
+    rng : numpy Generator for reproducible fields (default: fresh, unseeded).
+    """
+    if rng is None:
+        rng = np.random.default_rng()
     num_species = reference_composition.shape[-1]
     base = np.broadcast_to(reference_composition, (*size, num_species))
-    noise = (np.random.rand(*size, num_species + 1) - 0.5) * 2.0
+    noise = (rng.random((*size, num_species + 1)) - 0.5) * 2.0
     noise -= noise.mean(axis=-1, keepdims=True)
     return base + fluctuation * noise[..., 1:]
 
@@ -81,10 +89,53 @@ def get_time_increment(ctld, steps_per_ctld=100):
     return round_down_to_first_nonzero(ctld / steps_per_ctld)
 
 
-def cahn_hilliard_cfl_dt(dx, mobility_max, hessian_max, kappa_max, safety=1):
-    kmax = np.pi / dx
-    dnom = mobility_max * (kappa_max * kmax**4 + abs(hessian_max) * kmax**2)
+def laplacian_eigenvalue_bound(dx, dim=1):
+    """Upper bound on |λ| of the periodic second-order FD Laplacian [1/m²].
+
+    The (2·dim+1)-point stencil has spectrum λ(k) = Σ_d (4/dx²) sin²(k_d dx/2),
+    so |λ|_max = 4·dim/dx² (reached at the Nyquist corner).  The continuum value
+    (π/dx)² ≈ 9.87/dx² is kept as a floor: it is more conservative than the exact
+    discrete value in 1D (4/dx²) and 2D (8/dx²), but too small in 3D (12/dx²).
+    """
+    return max(np.pi**2, 4.0 * dim) / dx**2
+
+
+def cahn_hilliard_cfl_dt(dx, mobility_max, hessian_max, kappa_max, safety=1, dim=1):
+    """Forward-Euler stability bound for the linearised CH operator.
+
+    dX/dt = ∇·(L ∇(H X − κ ∇²X))  →  per Laplacian eigenvalue λ the amplification
+    rate is bounded by ρ(L)·(κ_max λ² + ρ(H) λ); stability needs dt < 2 / rate.
+
+    dx          : cell size [m]
+    mobility_max: upper bound on the spectral radius of the mobility matrix L
+                  [m² mol/(J s)]  (see ``mobility_matrix_bound``)
+    hessian_max : spectral norm of the free-energy Hessian (+ elastic part) [J/mol]
+    kappa_max   : largest gradient-energy coefficient [J m²/mol]
+    dim         : spatial dimensionality (1, 2 or 3)
+    """
+    lam = laplacian_eigenvalue_bound(dx, dim)
+    dnom = mobility_max * (kappa_max * lam**2 + abs(hessian_max) * lam)
     return safety * (2.0 / dnom)
+
+
+def mobility_matrix_bound(composition, mobilities):
+    """Field maximum of trace(L), an upper bound on the spectral radius of the
+    dyadic mobility matrix  L = Σ_k X_k M_k v_k v_kᵀ  (k over all elements).
+
+    composition : (..., S)    independent mole fractions
+    mobilities  : (..., S+1)  [M_dep, M_0, ..., M_{S-1}]
+
+    Uses |v_dep|² = |X|² and |e_k − X|² = 1 − 2X_k + |X|².  L is symmetric PSD,
+    so ρ(L) ≤ trace(L).  Weights are taken in absolute value so tiny negative
+    excursions of X cannot make the bound smaller.
+    """
+    X = np.asarray(composition, dtype=float)
+    M = np.asarray(mobilities, dtype=float)
+    x2 = np.einsum("...s,...s->...", X, X)
+    w_dep = np.abs((1.0 - X.sum(axis=-1)) * M[..., 0])
+    w_sol = np.abs(X * M[..., 1:])
+    trace = w_dep * x2 + np.einsum("...s,...s->...", w_sol, 1.0 - 2.0 * X + x2[..., None])
+    return float(np.max(trace))
 
 
 def apply_adaptive_time(
@@ -110,6 +161,27 @@ def apply_adaptive_time(
     dt_new = min(hi, dt_raw)
     dt_new = min(dt_new, 0.005 * ctld, t_cfl)
     return dt_new
+
+
+def select_time_increment(
+    time,
+    time_linear_end,
+    dt_fixed,
+    dt_current,
+    xdotmax,
+    ctld,
+    t_cfl,
+    **adaptive_kwargs,
+):
+    """Fixed dt during the early (linear) stage, adaptive dt afterwards.
+
+    For ``time < time_linear_end`` returns ``min(dt_fixed, t_cfl)`` so the linear
+    regime is resolved with the requested ``steps_per_ctld``.  Afterwards defers
+    to :func:`apply_adaptive_time` (keyword arguments are passed through).
+    """
+    if time < time_linear_end:
+        return min(dt_fixed, t_cfl)
+    return apply_adaptive_time(dt_current, xdotmax, ctld, t_cfl, **adaptive_kwargs)
 
 
 # ---------------------------------------------------------------------------
@@ -153,6 +225,62 @@ def build_fourier_grid_1d_along_direction(n: int, dx: float, direction: np.ndarr
     return k_grid, k_norm
 
 
+def in_plane_basis(normal):
+    """Two orthonormal vectors (e1, e2) spanning the plane perpendicular to ``normal``
+    (Gram-Schmidt; the same basis the 2D Fourier grid is embedded in)."""
+    normal = np.asarray(normal, dtype=float)
+    normal = normal / np.linalg.norm(normal)
+    candidate = np.array([1.0, 0.0, 0.0])
+    if abs(np.dot(candidate, normal)) > 0.9:
+        candidate = np.array([0.0, 1.0, 0.0])
+    e1 = candidate - np.dot(candidate, normal) * normal
+    e1 = e1 / np.linalg.norm(e1)
+    e2 = np.cross(normal, e1)
+    e2 = e2 / np.linalg.norm(e2)
+    return e1, e2
+
+
+def softest_resolvable_direction(c11, c12, c44, system_dim, direction, n_samples=3600):
+    """Unit direction with the most negative Khachaturyan B(n) the simulation can resolve.
+
+    1D: ``direction`` itself (the propagation direction).
+    2D: minimum over in-plane directions (``direction`` is the plane normal).
+    3D: minimum over the whole sphere (``direction`` is ignored).
+    Returns (n, B_n [GPa]).
+    """
+    from phasefield5d.elasticity.anisotropy import calculate_khachaturyan_elastic_anisotropy
+    from phasefield5d.solver.elastic import build_khachaturyan_kernel
+
+    direction = np.asarray(direction, dtype=float)
+    if system_dim == 1:
+        n = direction / np.linalg.norm(direction)
+        return n, float(calculate_khachaturyan_elastic_anisotropy(n, c11, c12, c44)[0])
+
+    if system_dim == 2:
+        e1, e2 = in_plane_basis(direction)
+        th = np.linspace(0.0, np.pi, n_samples, endpoint=False)
+        cand = np.cos(th)[:, None] * e1 + np.sin(th)[:, None] * e2
+        # include in-plane high-symmetry directions exactly (e.g. <100>, <110>)
+        hs = np.array([[1, 0, 0], [0, 1, 0], [0, 0, 1], [1, 1, 0], [1, -1, 0], [1, 0, 1],
+                       [1, 0, -1], [0, 1, 1], [0, 1, -1], [1, 1, 1], [1, 1, -1], [1, -1, 1],
+                       [-1, 1, 1]], dtype=float)
+        nrm = direction / np.linalg.norm(direction)
+        hs = hs[np.abs(hs @ nrm) < 1e-12]
+        cand = np.vstack([cand, hs / np.linalg.norm(hs, axis=1, keepdims=True)])
+    else:
+        i = np.arange(n_samples * 10) + 0.5                   # Fibonacci sphere
+        z = 1.0 - 2.0 * i / len(i)
+        r = np.sqrt(1.0 - z**2)
+        ph = np.pi * (1.0 + 5.0**0.5) * i
+        cand = np.column_stack([r * np.cos(ph), r * np.sin(ph), z])
+        cand = np.vstack([cand, [[1, 0, 0]], [[1, 1, 0] / np.sqrt(2)], [[1, 1, 1] / np.sqrt(3)]])
+
+    # build_khachaturyan_kernel returns Pa for GPa input; convert back to GPa
+    B = build_khachaturyan_kernel(cand.T, np.ones(len(cand)), c11, c12, c44) / 1e9
+    k = int(np.argmin(B))
+    return cand[k], float(B[k])
+
+
 def build_fourier_grid_2d_in_plane(nx: int, ny: int, dx: float, normal: np.ndarray) -> tuple:
     """2D rfft-compatible k-grid embedded into 3D, lying in the plane perpendicular to `normal`.
 
@@ -169,17 +297,7 @@ def build_fourier_grid_2d_in_plane(nx: int, ny: int, dx: float, normal: np.ndarr
     k_grid : (3, nx, ny//2+1)  — embedded 3D wavevectors
     k_norm : (nx, ny//2+1)     — |k|
     """
-    normal = np.asarray(normal, dtype=float)
-    normal = normal / np.linalg.norm(normal)
-
-    # Gram-Schmidt: two orthonormal in-plane vectors
-    candidate = np.array([1.0, 0.0, 0.0])
-    if abs(np.dot(candidate, normal)) > 0.9:
-        candidate = np.array([0.0, 1.0, 0.0])
-    e1 = candidate - np.dot(candidate, normal) * normal
-    e1 = e1 / np.linalg.norm(e1)
-    e2 = np.cross(normal, e1)
-    e2 = e2 / np.linalg.norm(e2)
+    e1, e2 = in_plane_basis(normal)
 
     kx = 2.0 * np.pi * np.fft.fftfreq(nx, d=dx)    # (nx,)       full FFT axis
     ky = 2.0 * np.pi * np.fft.rfftfreq(ny, d=dx)   # (ny//2+1,)  real-FFT axis
@@ -248,8 +366,12 @@ def compute_initial_kinetics(
     calphad_values,
     elastic_matrix=None,
     n_k=10_000,
+    return_hessian=False,
 ):
     """Compute CTLD and dominant wavenumber directly from CALPHAD data.
+
+    With ``return_hessian=True`` a third value is returned: the chemical
+    Hessian (n_comp, n_comp) [J/mol] *without* the elastic contribution.
 
     Evaluates the Hessian via central finite differences and builds the dyadic
     mobility matrix at `initial_composition`, then optionally adds a pre-computed
@@ -273,6 +395,7 @@ def compute_initial_kinetics(
     -------
     ctld         : float  — characteristic time = 1/max_growth_rate [s]
     wavenumber_max : float — dominant wavenumber [1/m]
+    hessian      : (n_comp, n_comp) — only if ``return_hessian=True``
     """
     from phasefield5d.solver.interpolation import interpolator_nb
 
@@ -320,10 +443,12 @@ def compute_initial_kinetics(
         hessian_total, mob_matrix, kappa_mat, n_k=n_k
     )
 
-    if max_growth_rate <= 0.0:
+    if not np.isfinite(max_growth_rate) or max_growth_rate <= 0.0:
         raise ValueError(
             f"No unstable mode found (max_growth_rate={max_growth_rate:.3e}). "
             "Composition may be outside the spinodal region."
         )
 
+    if return_hessian:
+        return 1.0 / max_growth_rate, wavenumber_max, hessian
     return 1.0 / max_growth_rate, wavenumber_max

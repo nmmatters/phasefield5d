@@ -315,3 +315,61 @@ def clamp_simplex(composition):
         _clamp_simplex_3d(composition)
     else:
         raise NotImplementedError(f"clamp_simplex not implemented for spatial_dims={dim}")
+
+
+# ---------------------------------------------------------------------------
+# Parallel element-wise updates on (possibly strided) field views
+# ---------------------------------------------------------------------------
+# The chemical potentials are a strided view (…, :n_comp) into the interpolation
+# buffer; single-threaded NumPy in-place ops on such views cost ~25 ms per pass
+# at 1600².  These kernels do the same arithmetic in one parallel pass and give
+# bit-identical results.
+
+@nb.njit(parallel=True, fastmath=False)
+def _sub_scaled_flat(target, coeff, src):
+    N, S = target.shape
+    for i in nb.prange(N):
+        for s in range(S):
+            target[i, s] -= src[i, s] * coeff[s]
+
+
+@nb.njit(parallel=True, fastmath=False)
+def _add_outer_flat(target, scalar, vec):
+    N, S = target.shape
+    for i in nb.prange(N):
+        si = scalar[i]
+        for s in range(S):
+            target[i, s] += si * vec[s]
+
+
+@nb.njit(parallel=True, fastmath=False)
+def _add_scaled_flat(target, src, factor):
+    N, S = target.shape
+    for i in nb.prange(N):
+        for s in range(S):
+            target[i, s] += src[i, s] * factor
+
+
+def _flat_view(a):
+    """(…, S) → (N, S) **view** (raises if NumPy would have to copy)."""
+    flat = a.reshape(-1, a.shape[-1])
+    if not np.shares_memory(flat, a):
+        raise ValueError("array layout does not allow a flat view")
+    return flat
+
+
+def subtract_scaled(target, coeff, src):
+    """target[..., s] -= src[..., s] · coeff[s]  (in place, parallel)."""
+    _sub_scaled_flat(_flat_view(target), np.ascontiguousarray(np.ravel(coeff), dtype=np.float64),
+                     _flat_view(src))
+
+
+def add_outer(target, scalar_field, vec):
+    """target[..., s] += scalar_field[...] · vec[s]  (in place, parallel)."""
+    _add_outer_flat(_flat_view(target), scalar_field.reshape(-1),
+                    np.ascontiguousarray(vec, dtype=np.float64))
+
+
+def add_scaled(target, src, factor):
+    """target += src · factor  (in place, parallel; src is left unchanged)."""
+    _add_scaled_flat(_flat_view(target), _flat_view(src), float(factor))

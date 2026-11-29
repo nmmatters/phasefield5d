@@ -7,6 +7,7 @@ Each combination is launched as a separate subprocess, writing stdout+stderr
 to a timestamped log file under LOG_DIR.
 """
 import subprocess
+import sys
 import itertools as it
 from pathlib import Path
 from datetime import datetime
@@ -53,16 +54,17 @@ fft_workers               = -1   # scipy.fft threads for elastic kernel; -1 = al
 # Data
 data_path                 = ""   # leave empty to use <repo_root>/data/FeMnNiCoCu_fcc
 
-# Modifier
-load_path                 = ""
-same_initial_configurations = False
+# Initial state
+seed                      = None   # int for reproducible fluctuations; None = random (recorded in metadata.json)
+load_path                 = ""     # .npz state or run directory to start from; "" = random fluctuations
 
 # ---------------------------------------------------------------------------
 # Paths
 # ---------------------------------------------------------------------------
-PYTHON_BIN   = "python"
+PYTHON_BIN   = sys.executable      # the interpreter running this script (e.g. the .venv one)
 TARGET_SCRIPT = Path(__file__).parent.parent / "examples" / "simulate.py"
 LOG_DIR      = Path(__file__).parent.parent / "logs"
+OUTPUT_DIR   = Path(__file__).parent.parent / "results"
 UNBUFFERED   = True
 DRY_RUN      = False   # set True to print commands without executing
 
@@ -109,10 +111,11 @@ def _build_cmd(temperature, init_comp, kappa_value, kappa_i,
         "--threads",                   str(threads),
         "--fft_workers",               str(fft_workers),
         "--load_path",                 str(load_path),
-        "--same_initial_configurations" if same_initial_configurations
-            else "--no_same_initial_configurations",
+        "--output_dir",                str(OUTPUT_DIR),
         "--log_name",                  str(log_name),
     ]
+    if seed is not None:
+        cmd += ["--seed", str(seed)]
     return cmd
 
 

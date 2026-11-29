@@ -1,5 +1,5 @@
 """Optional field modifiers: inclusions, temperature-dependent κ, state loading."""
-import os
+from pathlib import Path
 import numpy as np
 
 
@@ -39,13 +39,19 @@ def calculate_temperature_dependent_kappa(temperature, base_kappa=5e-16, referen
 
 
 def load_initial_state(path):
-    """Load composition field and time increment from a saved .npz snapshot.
+    """Load a composition field (and its dt) from a saved state.
 
-    path : str, directory relative to ../results/cahn_hilliard_dynamics/
+    path : a ``.npz`` file written by ``save_current_state``, or a run directory,
+           in which case ``<run>/data/step_000000000_initial.npz`` is used.
+
+    Returns (current_composition, dt).  Raises FileNotFoundError if missing.
     """
-    full_path = f"../results/cahn_hilliard_dynamics/{path}/data/step_000000000_initial.npz"
-    if os.path.exists(full_path):
-        state = np.load(full_path)
-        return state["current_composition"], float(state["time_increment"])
-    print(f"State file not found: {full_path}")
-    return None, None
+    p = Path(path)
+    if p.is_dir():
+        p = p / "data" / "step_000000000_initial.npz"
+    if not p.is_file():
+        raise FileNotFoundError(f"Initial state not found: {p}")
+    with np.load(p) as state:
+        composition = np.array(state["current_composition"], dtype=np.float64)
+        dt = float(state["dt"]) if "dt" in state.files else float("nan")
+    return composition, dt

@@ -100,7 +100,9 @@ def debugging_interpolator(current_composition, interpolated_data, data_grid, re
     print("grid indices (rounded):", idx)
     for ind in idx:
         ix, iy, iz, iw = ind
-        print("grid value at that node:", data_grid[ix, iy, iz, iw, :])
+        node = (data_grid.node(ix, iy, iz, iw) if hasattr(data_grid, "node")
+                else data_grid[ix, iy, iz, iw, :])
+        print("grid value at that node:", node)
 
     raise RuntimeError("NaN in interpolated_data (debug)")
 

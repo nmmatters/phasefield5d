@@ -12,9 +12,10 @@ from phasefield5d.utils.figures import build_xy_axes
 from phasefield5d.utils.labels import get_composition_label
 from phasefield5d.utils.matrix import transform_to_full_element_vector_array
 
-# Repo root: phasefield5d/solver/io.py → up three levels
-_REPO_ROOT = Path(__file__).parent.parent.parent
-_RESULTS_ROOT = _REPO_ROOT / "results"
+
+def results_root(output_dir: str = "") -> Path:
+    """Root directory for run output: ``output_dir`` if given, else ./results."""
+    return Path(output_dir) if output_dir else Path.cwd() / "results"
 
 
 # ---------------------------------------------------------------------------
@@ -113,15 +114,16 @@ def should_save(
 # Directory / metadata creation
 # ---------------------------------------------------------------------------
 
-def _create_subdir(initial_composition, temperature, system_dim, elements):
+def _create_subdir(initial_composition, temperature, system_dim, elements, output_dir=""):
     subdir = get_composition_label(initial_composition, unicode=False, elements=elements)
-    dir_path = _RESULTS_ROOT / f"{subdir}_at_{temperature}_{system_dim}dim"
+    dir_path = results_root(output_dir) / f"{subdir}_at_{temperature}_{system_dim}dim"
     dir_path.mkdir(parents=True, exist_ok=True)
     return str(dir_path)
 
 
 def _create_run_directory(cfg, number_of_cells, cell_size, time_increment):
-    subdir = _create_subdir(cfg.initial_composition, cfg.temperature, cfg.system_dim, cfg.elements)
+    subdir = _create_subdir(cfg.initial_composition, cfg.temperature, cfg.system_dim,
+                            cfg.elements, getattr(cfg, "output_dir", ""))
     model = get_model_tag(
         cfg.atomic_radius_tag,
         cfg.include_cubic_anisotropy, cfg.direction, cfg.system_dim,
@@ -176,6 +178,8 @@ def _write_metadata_json(cfg, run_dir, hessian_max, mobility_max, number_of_cell
         "lower_limit":              cfg.lower_limit,
         "upper_limit":              cfg.upper_limit,
         "time_linear_end_multiplier": cfg.time_linear_end_multiplier,
+        "seed":                     getattr(cfg, "seed", None),
+        "load_path":                getattr(cfg, "load_path", ""),
         "early_stage_frames":       cfg.early_stage_frames,
         "late_burst_duration_ctld": cfg.late_burst_duration_ctld,
         "late_burst_frames":        cfg.late_burst_frames,
