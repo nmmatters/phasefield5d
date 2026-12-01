@@ -240,21 +240,23 @@ def in_plane_basis(normal):
     return e1, e2
 
 
-def softest_resolvable_direction(c11, c12, c44, system_dim, direction, n_samples=3600):
-    """Unit direction with the most negative Khachaturyan B(n) the simulation can resolve.
+def softest_resolvable_direction(c11, c12, c44, system_dim, direction, n_samples=3600,
+                                 reference="elastic_free"):
+    """Unit direction with the smallest coherency kernel B(n) the simulation can resolve.
 
     1D: ``direction`` itself (the propagation direction).
     2D: minimum over in-plane directions (``direction`` is the plane normal).
     3D: minimum over the whole sphere (``direction`` is ignored).
+    ``reference`` selects the kernel (see ``coherency_kernel``).
     Returns (n, B_n [GPa]).
     """
-    from phasefield5d.elasticity.anisotropy import calculate_khachaturyan_elastic_anisotropy
+    from phasefield5d.elasticity.anisotropy import coherency_kernel
     from phasefield5d.solver.elastic import build_khachaturyan_kernel
 
     direction = np.asarray(direction, dtype=float)
     if system_dim == 1:
         n = direction / np.linalg.norm(direction)
-        return n, float(calculate_khachaturyan_elastic_anisotropy(n, c11, c12, c44)[0])
+        return n, float(coherency_kernel(*n, c11, c12, c44, reference))
 
     if system_dim == 2:
         e1, e2 = in_plane_basis(direction)
@@ -276,7 +278,8 @@ def softest_resolvable_direction(c11, c12, c44, system_dim, direction, n_samples
         cand = np.vstack([cand, [[1, 0, 0]], [[1, 1, 0] / np.sqrt(2)], [[1, 1, 1] / np.sqrt(3)]])
 
     # build_khachaturyan_kernel returns Pa for GPa input; convert back to GPa
-    B = build_khachaturyan_kernel(cand.T, np.ones(len(cand)), c11, c12, c44) / 1e9
+    B = build_khachaturyan_kernel(cand.T, np.ones(len(cand)), c11, c12, c44,
+                                  reference=reference) / 1e9
     k = int(np.argmin(B))
     return cand[k], float(B[k])
 

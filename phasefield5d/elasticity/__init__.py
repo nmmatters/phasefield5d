@@ -7,4 +7,6 @@ from .energies import (
 from .anisotropy import (
     calculate_khachaturyan_elastic_anisotropy,
     calculate_cahns_elastic_anisotropy,
+    coherency_kernel,
+    FREE_ENERGY_REFERENCES,
 )

@@ -6,9 +6,7 @@ from phasefield5d.elasticity.energies import (
     calculate_lattice_strain_coefficients,
     calculate_molar_volume,
 )
-from phasefield5d.elasticity.anisotropy import (
-    calculate_khachaturyan_elastic_anisotropy, _phi_average, phi_cubic,
-)
+from phasefield5d.elasticity.anisotropy import coherency_kernel
 from phasefield5d.solver.operators import add_outer
 
 
@@ -62,10 +60,15 @@ def calculate_linear_elastic_coupling_matrix(reference_composition, ri):
 
 
 def get_elastic_matrix(composition, vi, ri, c11, c12, c44,
-                       direction=np.array([1, 0, 0])):
-    """Elastic coupling matrix B_n × molar_volume × Λ_αβ  [J/m³] (Khachaturyan)."""
+                       direction=np.array([1, 0, 0]), reference="elastic_free"):
+    """Elastic Hessian contribution B(n) × molar_volume × Λ_αβ  [J/mol] along ``direction``.
+
+    ``reference`` selects the kernel, see :func:`coherency_kernel`.
+    """
     molar_volume = calculate_molar_volume(composition, vi)
-    B_n, _ = calculate_khachaturyan_elastic_anisotropy(direction, c11, c12, c44)
+    n = np.asarray(direction, dtype=float)
+    n1, n2, n3 = n / np.linalg.norm(n)
+    B_n = float(coherency_kernel(n1, n2, n3, c11, c12, c44, reference))
     return calculate_linear_elastic_coupling_matrix(composition, ri) * B_n * 1e9 * molar_volume
 
 
@@ -73,8 +76,13 @@ def get_elastic_matrix(composition, vi, ri, c11, c12, c44,
 # Vectorised Fourier-space kernels (operate on full k-grids)
 # ---------------------------------------------------------------------------
 
-def build_khachaturyan_kernel(k_grid, k_norm, c11, c12, c44):
+def build_khachaturyan_kernel(k_grid, k_norm, c11, c12, c44, reference="elastic_free"):
     """B(n) kernel in Fourier space [J/m³].
+
+    ``reference`` states what the free energy G already contains and selects the
+    kernel (see :func:`phasefield5d.elasticity.anisotropy.coherency_kernel`):
+    ``"elastic_free"`` → B(n) − ⟨B⟩ (zero mean), ``"random_solution"`` → full B(n).
+    The k = 0 mode is always zero (closed system).
 
     Uses the exact Khachaturyan Green's function rather than a polynomial
     expansion.  The expansion (a/b series) is only accurate for small elastic
@@ -90,11 +98,9 @@ def build_khachaturyan_kernel(k_grid, k_norm, c11, c12, c44):
         n2 = np.where(nonzero, k_grid[1] / k_norm, 0.0)
         n3 = np.where(nonzero, k_grid[2] / k_norm, 0.0)
 
-    # Exact φ(n) and its orientational average (see elasticity.anisotropy.phi_cubic)
-    phi = np.where(nonzero, phi_cubic(n1, n2, n3, c11, c12, c44), 1.0)
-    phi_avg = _phi_average(c11, c12, c44)
-
-    B_n = np.where(nonzero, -(c11 + 2.0 * c12)**2 / c11 * (phi - phi_avg), 0.0)
+    # Exact kernel for the chosen free-energy reference (n = 0 placeholder at k = 0)
+    n1 = np.where(nonzero, n1, 1.0)
+    B_n = np.where(nonzero, coherency_kernel(n1, n2, n3, c11, c12, c44, reference), 0.0)
     return B_n * 1e9
 
 

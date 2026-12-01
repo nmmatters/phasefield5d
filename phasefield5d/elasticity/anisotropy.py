@@ -72,6 +72,39 @@ def _phi_average(c11, c12, c44, n_theta: int = 256, n_az: int = 512) -> float:
     return float((w[:, None] * phi).sum() / (2.0 * n_az))
 
 
+FREE_ENERGY_REFERENCES = ("elastic_free", "random_solution")
+
+
+def coherency_kernel(n1, n2, n3, c11, c12, c44, reference="elastic_free"):
+    """Coherency kernel [GPa] for unit directions n, depending on what G contains.
+
+    The isotropic part of the coherency energy, ⟨B⟩·δX², and the elastic energy
+    of the random solution, ⟨B⟩·X(1−X), add up to a constant in a closed system.
+    Which kernel is consistent therefore depends on the free-energy reference:
+
+    ``"elastic_free"``
+        G is purely chemical (contains no elastic energy).  The isotropic part
+        cancels up to a constant, leaving the anisotropic part only:
+        B(n) − ⟨B⟩ = −(c11+2c12)²/c11 · (φ(n) − ⟨φ⟩)   (zero orientational mean).
+    ``"random_solution"``
+        G already contains the elastic energy of the (relaxed) random solid
+        solution, as an assessed CALPHAD free energy does.  Modulations then pay
+        the full coherency energy:
+        B(n) = 3(c11+2c12) − (c11+2c12)²/c11 · φ(n)   (≥ 0, stabilizing).
+
+    Vectorised over n1, n2, n3 (direction cosines of unit vectors).
+    """
+    phi = phi_cubic(n1, n2, n3, c11, c12, c44)
+    prefac = (c11 + 2.0 * c12) ** 2 / c11
+    if reference == "elastic_free":
+        return -prefac * (phi - _phi_average(c11, c12, c44))
+    if reference == "random_solution":
+        return 3.0 * (c11 + 2.0 * c12) - prefac * phi
+    raise ValueError(
+        f"Unknown free-energy reference {reference!r}; expected one of {FREE_ENERGY_REFERENCES}"
+    )
+
+
 def calculate_khachaturyan_elastic_anisotropy(n, c11, c12, c44):
     """Return (B_n, Y_n) [GPa] for unit direction n.
 

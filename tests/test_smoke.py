@@ -339,3 +339,60 @@ def test_softest_resolvable_direction():
     assert b < 0 < b1
     n3, b3 = softest_resolvable_direction(*c, 3, [1, 1, 1])           # 3D: global minimum
     assert b3 == pytest.approx(b) and np.isclose(np.abs(n3).max(), 1.0)
+
+
+# ---------------------------------------------------------------------------
+# Free-energy reference: which coherency kernel
+# ---------------------------------------------------------------------------
+
+def test_random_solution_kernel_is_full_kernel():
+    """random_solution = elastic_free kernel + its orientational mean ⟨B⟩ (= old Y(n))."""
+    from phasefield5d.elasticity.anisotropy import (
+        coherency_kernel, calculate_khachaturyan_elastic_anisotropy,
+    )
+    c11, c12, c44 = 189.8, 123.8, 139.2
+    n = np.random.default_rng(3).standard_normal((1000, 3))
+    n /= np.linalg.norm(n, axis=1, keepdims=True)
+    b_free = coherency_kernel(*n.T, c11, c12, c44, "elastic_free")
+    b_full = coherency_kernel(*n.T, c11, c12, c44, "random_solution")
+    shift = b_full - b_free
+    np.testing.assert_allclose(shift, shift[0], rtol=1e-12)          # constant offset
+    assert np.all(b_full > 0)                                         # coherency always costs
+    for d in ([1, 0, 0], [1, 1, 0], [1, 1, 1]):
+        B, Y = calculate_khachaturyan_elastic_anisotropy(np.array(d, float), c11, c12, c44)
+        u = np.array(d, float) / np.linalg.norm(d)
+        assert coherency_kernel(*u, c11, c12, c44, "random_solution") == pytest.approx(Y)
+        assert coherency_kernel(*u, c11, c12, c44, "elastic_free") == pytest.approx(B)
+    with pytest.raises(ValueError):
+        coherency_kernel(1.0, 0.0, 0.0, c11, c12, c44, "unknown")
+
+
+def test_kernel_reference_on_grid_and_direction():
+    """k = 0 stays zero for both references; the soft direction is <100> for both."""
+    from phasefield5d.solver.elastic import build_khachaturyan_kernel
+    from phasefield5d.solver.system import softest_resolvable_direction
+    c = (189.8, 123.8, 139.2)
+    k = np.array([[0.0, 1.0, 1.0], [0.0, 0.0, 1.0], [0.0, 0.0, 1.0]])
+    knorm = np.linalg.norm(k, axis=0)
+    for ref in ("elastic_free", "random_solution"):
+        K = build_khachaturyan_kernel(k, knorm, *c, reference=ref)
+        assert K[0] == 0.0 and np.all(np.isfinite(K))
+        n, b = softest_resolvable_direction(*c, 2, [1, 1, 0], reference=ref)
+        np.testing.assert_allclose(np.abs(n), [0, 0, 1], atol=1e-12)
+    _, b_free = softest_resolvable_direction(*c, 2, [1, 1, 0], reference="elastic_free")
+    _, b_full = softest_resolvable_direction(*c, 2, [1, 1, 0], reference="random_solution")
+    assert b_free < 0 < b_full
+
+
+def test_free_energy_reference_config_and_tag():
+    from phasefield5d.solver.config import parse_args_to_config
+    from phasefield5d.solver.io import get_model_tag
+    assert parse_args_to_config([]).free_energy_reference == "elastic_free"
+    cfg = parse_args_to_config(["--free_energy_reference", "random_solution"])
+    assert cfg.free_energy_reference == "random_solution"
+    with pytest.raises(SystemExit):
+        parse_args_to_config(["--free_energy_reference", "cahn"])
+    assert get_model_tag("senkov", True, [1, 1, 0], 2) == "elastic_cubic_normal110"
+    assert (get_model_tag("senkov", True, [0, 0, 1], 2, "random_solution")
+            == "elastic_cubic_randomsolution_normal001")
+    assert get_model_tag("senkov", False, [1, 0, 0], 2, "random_solution") == "chemical"

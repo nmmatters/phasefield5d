@@ -129,12 +129,15 @@ def main(argv=None):
         # can resolve: 1D → the propagation direction; 2D → softest in-plane
         # direction (``direction`` is the plane normal); 3D → softest overall.
         kinetics_direction, b_soft = softest_resolvable_direction(
-            c11, c12, c44, cfg.system_dim, cfg.direction
+            c11, c12, c44, cfg.system_dim, cfg.direction,
+            reference=cfg.free_energy_reference,
         )
+        print(f"Free-energy reference: {cfg.free_energy_reference}")
         print(f"Elastic direction for linear stability: "
               f"[{', '.join(f'{v:.3f}' for v in kinetics_direction)}]  B = {b_soft:.2f} GPa")
         elastic_matrix_scalar = get_elastic_matrix(
-            cfg.initial_composition, vi, ri, c11, c12, c44, kinetics_direction
+            cfg.initial_composition, vi, ri, c11, c12, c44, kinetics_direction,
+            reference=cfg.free_energy_reference,
         )
 
     # -----------------------------------------------------------------------
@@ -180,7 +183,9 @@ def main(argv=None):
                 number_of_cells[0], number_of_cells[1], number_of_cells[2], cell_size
             )
 
-        elastic_kernel = build_khachaturyan_kernel(k_grid, k_norm, c11, c12, c44)
+        elastic_kernel = build_khachaturyan_kernel(
+            k_grid, k_norm, c11, c12, c44, reference=cfg.free_energy_reference
+        )
 
     # -----------------------------------------------------------------------
     # CFL time-step bound

@@ -133,6 +133,7 @@ simulate-spinodal --temperature 873K --initial_composition 0.1,0.2,0.3,0.2 ...
 | `--kappa_value` | `5e-16` | Gradient energy coefficient κ [J·m²/mol] |
 | `--kappa_i` | `1,1,1,1` | Per-component scaling of κ |
 | `--include_cubic_anisotropy` | `True` | Enable/disable elastic driving force (`--no_include_cubic_anisotropy` to disable) |
+| `--free_energy_reference` | `elastic_free` | What the free energy G already contains; selects the coherency kernel. `elastic_free`: G is purely chemical → anisotropic kernel B(n) − ⟨B⟩ (zero orientational mean; soft directions promote decomposition). `random_solution`: G already includes the elastic energy of the random solid solution (as assessed CALPHAD data do) → full kernel B(n) ≥ 0 (coherency suppresses decomposition). The isotropic part ⟨B⟩·δX² and the random-solution term ⟨B⟩·X(1−X) sum to a constant in a closed system, which is why the reference decides. Runs with `random_solution` go to `elastic_cubic_randomsolution_…` |
 | `--total_timesteps` | `100 000` | Maximum number of time steps |
 | `--steps_per_ctld` | `1 000` | Target steps per characteristic time of linear decomposition (sets initial Δt) |
 | `--time_linear_end_multiplier` | `2` | Switch from fixed Δt to adaptive stepping after this multiple of CTLD (early linear regime) |

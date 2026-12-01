@@ -22,9 +22,13 @@ def results_root(output_dir: str = "") -> Path:
 # Model tag
 # ---------------------------------------------------------------------------
 
-def get_model_tag(atomic_radius_tag, include_cubic_anisotropy, direction, system_dim):
+def get_model_tag(atomic_radius_tag, include_cubic_anisotropy, direction, system_dim,
+                  free_energy_reference="elastic_free"):
     if include_cubic_anisotropy:
+        # elastic_free keeps the historical tag so existing result trees stay valid
         model = "elastic_cubic"
+        if free_energy_reference == "random_solution":
+            model += "_randomsolution"
         if system_dim == 1:
             s = "".join(map(str, direction))
             model += f"_direction{s}"
@@ -127,6 +131,7 @@ def _create_run_directory(cfg, number_of_cells, cell_size, time_increment):
     model = get_model_tag(
         cfg.atomic_radius_tag,
         cfg.include_cubic_anisotropy, cfg.direction, cfg.system_dim,
+        getattr(cfg, "free_energy_reference", "elastic_free"),
     )
     model_dir = os.path.join(subdir, model)
     os.makedirs(model_dir, exist_ok=True)
@@ -159,6 +164,7 @@ def _write_metadata_json(cfg, run_dir, hessian_max, mobility_max, number_of_cell
         "mobility_max":             mobility_max,
         "system_dim":               cfg.system_dim,
         "include_cubic_anisotropy": cfg.include_cubic_anisotropy,
+        "free_energy_reference":    getattr(cfg, "free_energy_reference", "elastic_free"),
         "direction":                cfg.direction.tolist(),
         "atomic_radius":            cfg.atomic_radius_tag,
         "mw":                       cfg.mw,

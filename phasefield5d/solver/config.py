@@ -48,6 +48,7 @@ class SimulationConfig:
     kappa_i: np.ndarray
     # elasticity (cubic anisotropy only)
     include_cubic_anisotropy: bool
+    free_energy_reference: str  # "elastic_free" or "random_solution" (selects the kernel)
     direction: np.ndarray  # for 1D: simulation direction; for 2D: plane normal
     # time scale & adaptivity
     total_timesteps: int
@@ -110,6 +111,15 @@ def build_parser(ncomp: int = 4) -> argparse.ArgumentParser:  # ncomp is always 
 
     elast = p.add_argument_group("elasticity")
     add_bool_flag(elast, "include_cubic_anisotropy", default=True)
+    elast.add_argument(
+        "--free_energy_reference", choices=("elastic_free", "random_solution"),
+        default="elastic_free",
+        help="What the free energy G already contains; selects the coherency kernel. "
+             "elastic_free: G is purely chemical -> anisotropic kernel B(n) - <B> "
+             "(zero orientational mean). random_solution: G already includes the "
+             "elastic energy of the random solid solution (e.g. assessed CALPHAD data) "
+             "-> full kernel B(n) >= 0. Default: elastic_free.",
+    )
     elast.add_argument("--direction",
                        type=lambda s: np.array(parse_float_list(s, expected_len=3), dtype=int),
                        default="1,0,0")
@@ -178,6 +188,7 @@ def parse_args_to_config(argv: List[str] | None = None) -> SimulationConfig:
         kappa_value=float(args.kappa_value),
         kappa_i=np.asarray(args.kappa_i, dtype=float),
         include_cubic_anisotropy=bool(args.include_cubic_anisotropy),
+        free_energy_reference=str(args.free_energy_reference),
         direction=np.asarray(args.direction, dtype=int),
         total_timesteps=int(args.total_timesteps),
         steps_per_ctld=int(args.steps_per_ctld),
