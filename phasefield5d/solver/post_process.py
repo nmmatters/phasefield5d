@@ -245,7 +245,8 @@ def _make_correlations_cli():
 
     parser = argparse.ArgumentParser(
         prog="make-correlations",
-        description="Compute time-resolved spatial correlation analysis for a phasefield5d run.",
+        description="Compute time-resolved spatial correlation analysis for a 1D or 2D phasefield5d run "
+                    "(2D: radially averaged over |r| and |k|).",
     )
     parser.add_argument(
         "run_dir",
@@ -253,11 +254,11 @@ def _make_correlations_cli():
     )
     parser.add_argument(
         "--max-lag", type=int, default=None,
-        help="Maximum lag index (default: N//4 of grid size).",
+        help="Maximum lag index (default: N//4 of grid size; min(nx, ny)//4 in 2D).",
     )
     parser.add_argument(
         "--no-periodic", dest="periodic", action="store_false", default=True,
-        help="Disable periodic shift in correlation (use truncated form).",
+        help="Disable periodic shift in correlation (use truncated form; 1D only).",
     )
     parser.add_argument(
         "--kspace", action="store_true", default=False,

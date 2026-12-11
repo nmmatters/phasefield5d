@@ -320,14 +320,14 @@ from phasefield5d.solver.post_process import batch_generate_mp4s
 batch_generate_mp4s("results/my_run/snapshots/", skips=[1, 5, 10])
 ```
 
-**Run spatial correlation analysis** (time-resolved autocorrelation and cross-correlation matrices):
+**Run spatial correlation analysis** (time-resolved autocorrelation and cross-correlation matrices; 1D and 2D runs, in 2D radially averaged over |r| and |k|):
 
 ```bash
 # Compute and save to <run_dir>/correlation_results.npz
 make-correlations results/my_run/
 
 # With options
-make-correlations results/my_run/ --max-lag 200 --kspace --no-periodic
+make-correlations results/my_run/ --max-lag 200 --kspace --no-periodic   # --no-periodic: 1D only
 
 # From Python
 from phasefield5d.analysis.correlation import analyze_run, save_results
